@@ -1,6 +1,7 @@
 // Worker entry: /api/* and /ws are handled here; everything else is the static frontend.
 import type { FanSeason, PointsTally, User } from "../../shared/live";
 import { login, signup, userFromRequest } from "./auth";
+import { freshUser, listUsers, setRole } from "./admin";
 import type { Result } from "./match-room";
 import { db } from "./db";
 import { calendarMonth, homeMatches } from "./calendar";
@@ -59,8 +60,31 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   }
 
   if (path === "/api/auth/me" && method === "GET") {
-    const user = await userFromRequest(env, req);
+    const user = await freshUser(env, ctx, req);
     return user ? json({ user }) : json({ error: "Not signed in" }, 401);
+  }
+
+  // Admin: user list and role changes. The role is checked in the database, not the (possibly older) token.
+  if (path === "/api/admin/users" || path.startsWith("/api/admin/users/")) {
+    const actor = await freshUser(env, ctx, req);
+    if (!actor) return json({ error: "Sign in required" }, 401);
+    if (actor.role !== "admin") return json({ error: "Admins only" }, 403);
+    const sql = db(env);
+    try {
+      if (path === "/api/admin/users" && method === "GET") {
+        const page = Math.max(1, Math.floor(Number(url.searchParams.get("page") ?? 1)) || 1);
+        return json(await listUsers(sql, (url.searchParams.get("q") ?? "").trim().slice(0, 100), page));
+      }
+      const roleRoute = /^\/api\/admin\/users\/([^/]+)\/role$/.exec(path);
+      if (roleRoute && method === "POST") {
+        const body = (await readJson(req)) ?? {};
+        const r = await setRole(sql, actor, roleRoute[1], body.role);
+        return json(r.body, r.status);
+      }
+      return json({ error: "Not found" }, 404);
+    } finally {
+      ctx.waitUntil(sql.end({ timeout: 5 }));
+    }
   }
 
   const me = /^\/api\/seasons\/([\w-]+)\/me$/.exec(path);
@@ -71,7 +95,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   }
 
   if (path === "/api/admin/fixtures/sync" && method === "POST") {
-    const user = await userFromRequest(env, req);
+    const user = await freshUser(env, ctx, req);
     if (!user) return json({ error: "Sign in required" }, 401);
     if (user.role !== "admin") return json({ error: "Admins only" }, 403);
     const sql = db(env);
@@ -95,7 +119,6 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
   const [, matchId, action] = m;
   if (!LIVE_MATCHES.has(matchId)) return json({ error: "Match not found" }, 404);
   const stub = room(env, matchId);
-  ctx.waitUntil(stub.ensureRunning());
 
   // Public reads.
   if (method === "GET") {
@@ -103,7 +126,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     if (action === "balls") {
       const since = Number(url.searchParams.get("since") ?? 0);
       if (!Number.isFinite(since)) return json({ error: "since must be a number" }, 400);
-      return json({ balls: await stub.getBalls(since) });
+      return new Response(await stub.getBallsJson(since), { headers: { "Content-Type": "application/json" } });
     }
     if (action === "leaderboard") return json({ leaderboard: await stub.leaderboard() });
     if (action === "summaries") return json({ summaries: await stub.getSummaries() });
@@ -134,7 +157,7 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     case "ask":
       return fromResult(await stub.ask(user, body.question));
     case "simulate":
-      if (user.role !== "admin") return json({ error: "Admins only" }, 403);
+      if ((await freshUser(env, ctx, req))?.role !== "admin") return json({ error: "Admins only" }, 403);
       return json({ balls: await stub.simulate(Number(body.count ?? 1)) });
     default:
       return json({ error: "Not found" }, 404);

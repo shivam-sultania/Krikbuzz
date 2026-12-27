@@ -2,7 +2,7 @@
 // Signed-in user and token, kept in localStorage.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { User } from "../../shared/live";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 
 interface AuthValue {
   user: User | null;
@@ -34,6 +34,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (s) localStorage.setItem(KEY, JSON.stringify(s));
     else localStorage.removeItem(KEY);
   }, []);
+
+  // Once per visit, refresh the user from the server: an admin may have changed their role, or the token expired.
+  const token = session?.token;
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    api<{ user: User }>("/api/auth/me", { token })
+      .then(({ user }) => { if (!cancelled) save({ token, user }); })
+      .catch((e) => { if (!cancelled && e instanceof ApiError && e.status === 401) save(null); });
+    return () => { cancelled = true; };
+  }, [token, save]);
 
   const value = useMemo<AuthValue>(
     () => ({

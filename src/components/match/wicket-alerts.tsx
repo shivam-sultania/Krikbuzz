@@ -53,7 +53,11 @@ export function WicketAlerts({ matchId }: { matchId: string }) {
       await api(`/api/matches/${matchId}/push`, { body: { subscription: sub.toJSON(), enabled: true } });
       setState("on");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't change wicket alerts");
+      const msg = e instanceof Error ? e.message : "";
+      // Brave (and some privacy setups) switch off the browser's push service.
+      setError(/push service/i.test(msg)
+        ? "Your browser's push service is off. In Brave, enable “Use Google services for push messaging” in brave://settings/privacy, then restart."
+        : msg || "Couldn't change wicket alerts");
       setState(was === "busy" ? "off" : was);
     }
   }

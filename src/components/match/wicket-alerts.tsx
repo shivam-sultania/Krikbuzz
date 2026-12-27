@@ -10,8 +10,12 @@ const keyBytes = (b64url: string) => {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 };
 
+/** The app's service worker; registered here only in production builds, so dev never caches. */
 async function registration() {
-  return (await navigator.serviceWorker.getRegistration()) ?? (await navigator.serviceWorker.register("/sw.js"));
+  const existing = await navigator.serviceWorker.getRegistration();
+  if (existing) return existing;
+  if (process.env.NODE_ENV !== "production") throw new Error("Wicket alerts need the production build");
+  return navigator.serviceWorker.register("/sw.js");
 }
 
 export function WicketAlerts({ matchId }: { matchId: string }) {

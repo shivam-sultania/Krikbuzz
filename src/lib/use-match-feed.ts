@@ -35,7 +35,8 @@ const BACKOFF_MS = [1000, 2000, 4000, 8000, 10000];
 const QUIET_MS = 8000;
 const DEAD_MS = 15000;
 
-export function useMatchFeed(matchId: string): MatchFeed {
+/** `side: false` skips chat, leaderboard and summaries (for compact views such as the home page hero). */
+export function useMatchFeed(matchId: string, { side = true }: { side?: boolean } = {}): MatchFeed {
   const [match, setMatch] = useState<MatchState | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
   const [chat, setChat] = useState<ChatMessage[]>([]);
@@ -50,20 +51,30 @@ export function useMatchFeed(matchId: string): MatchFeed {
 
   const lastSeq = useRef(0);
   const game = useRef(0);
+  // Bumped on every (re)start, so responses that arrive after a match change or retry are ignored.
+  const generation = useRef(0);
+
+  /** Takes a fresh match state, keeping the open over from the WebSocket if the HTTP response is older than it. */
+  const mergeMatch = useCallback((fresh: MatchState) => {
+    setMatch((m) => (m && m.game.number === fresh.game.number && fresh.lastSeq < lastSeq.current ? { ...fresh, nextOver: m.nextOver } : fresh));
+  }, []);
 
   const refreshSide = useCallback(async () => {
-    const [c, l, m] = await Promise.all([
+    const gen = generation.current;
+    const m = await api<MatchState>(`/api/matches/${matchId}`);
+    if (gen !== generation.current) return;
+    mergeMatch(m);
+    if (!side) return;
+    const [c, l, sm] = await Promise.all([
       api<{ messages: ChatMessage[] }>(`/api/matches/${matchId}/chat?limit=50`),
       api<{ leaderboard: LeaderboardEntry[] }>(`/api/matches/${matchId}/leaderboard`),
-      api<MatchState>(`/api/matches/${matchId}`),
+      api<{ summaries: InningsSummaryMessage[] }>(`/api/matches/${matchId}/summaries`).catch(() => ({ summaries: [] })),
     ]);
+    if (gen !== generation.current) return;
     setChat(c.messages);
     setLeaderboard(l.leaderboard);
-    setMatch(m);
-    api<{ summaries: InningsSummaryMessage[] }>(`/api/matches/${matchId}/summaries`)
-      .then((r) => setSummaries(r.summaries.filter((x) => x.game === m.game.number)))
-      .catch(() => {});
-  }, [matchId]);
+    setSummaries(sm.summaries.filter((x) => x.game === game.current));
+  }, [matchId, side, mergeMatch]);
 
   /** Adds balls in seq order; a ball from a newer game starts a fresh list. */
   const applyBalls = useCallback((incoming: Ball[]) => {
@@ -77,9 +88,10 @@ export function useMatchFeed(matchId: string): MatchFeed {
     if (isNewGame) {
       game.current = newGame;
       setSummaries((prev) => prev.filter((x) => x.game === newGame));
-      api<MatchState>(`/api/matches/${matchId}`).then(setMatch).catch(() => {});
+      const gen = generation.current;
+      api<MatchState>(`/api/matches/${matchId}`).then((m) => { if (gen === generation.current) mergeMatch(m); }).catch(() => {});
     }
-  }, [matchId]);
+  }, [matchId, mergeMatch]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -88,13 +100,18 @@ export function useMatchFeed(matchId: string): MatchFeed {
     let tries = 0;
     let firstConnect = true;
     let lastHeard = Date.now();
+    const gen = ++generation.current;
+    const current = () => !closed && gen === generation.current;
 
     async function start() {
       setLoadError(null);
+      // A different match (or a retry) starts from a clean slate.
+      setChat([]); setLeaderboard([]); setLastOver(null); setCatchUp(null); setSummaries([]); setHub(null);
+      setConnection("connecting");
       try {
         const m = await api<MatchState>(`/api/matches/${matchId}`);
         const { balls: initial } = await api<{ balls: Ball[] }>(`/api/matches/${matchId}/balls?since=${m.game.firstSeq - 1}`);
-        if (closed) return;
+        if (!current()) return;
         game.current = m.game.number;
         lastSeq.current = m.game.firstSeq - 1;
         setMatch(m);
@@ -103,7 +120,7 @@ export function useMatchFeed(matchId: string): MatchFeed {
         refreshSide().catch(() => {});
         connect();
       } catch (e) {
-        if (!closed) setLoadError(e instanceof Error ? e.message : "Couldn't load the match");
+        if (current()) setLoadError(e instanceof Error ? e.message : "Couldn't load the match");
       }
     }
 
@@ -118,7 +135,6 @@ export function useMatchFeed(matchId: string): MatchFeed {
       ws = sock;
       lastHeard = Date.now();
 
-      sock.onopen = () => { tries = 0; };
       sock.onmessage = (e) => {
         if (ws !== sock) return; // a dropped socket can still deliver a few messages
         lastHeard = Date.now();
@@ -131,7 +147,7 @@ export function useMatchFeed(matchId: string): MatchFeed {
             if (msg.seq > lastSeq.current + 1 && synced) {
               // A gap: fetch what's missing over HTTP, then apply in order.
               api<{ balls: Ball[] }>(`/api/matches/${matchId}/balls?since=${lastSeq.current}`)
-                .then((r) => applyBalls(r.balls))
+                .then((r) => { if (current()) applyBalls(r.balls); })
                 .catch(() => {});
               return;
             }
@@ -140,6 +156,7 @@ export function useMatchFeed(matchId: string): MatchFeed {
           case "synced":
             synced = true;
             firstConnect = false;
+            tries = 0; // only a fully synced connection resets the backoff
             setConnection("live");
             setHub(msg.hub ?? null);
             if (reconnecting) {
@@ -156,6 +173,7 @@ export function useMatchFeed(matchId: string): MatchFeed {
             }
             break;
           case "chat":
+            if (!side) break;
             setChat((prev) => (prev.some((c) => c.id === msg.id) ? prev : [...prev.slice(-99), msg]));
             break;
           case "leaderboard":
@@ -166,7 +184,12 @@ export function useMatchFeed(matchId: string): MatchFeed {
             setMatch((m) => (m ? { ...m, nextOver: msg.next } : m));
             break;
           case "game_start":
-            setMatch((m) => (m ? { ...m, game: msg.game } : m));
+            // A new replay: drop the finished game's balls and summaries at once so its result never shows under the new game.
+            game.current = msg.game.number;
+            setBalls([]);
+            setSummaries([]);
+            setLastOver(null);
+            setMatch((m) => (m ? { ...m, game: msg.game, innings: [] } : m));
             break;
           case "commentary":
             if (msg.game === game.current) setBalls((prev) => prev.map((b) => (b.seq === msg.seq ? { ...b, commentary: msg.text, aiCommentary: true } : b)));
@@ -205,8 +228,11 @@ export function useMatchFeed(matchId: string): MatchFeed {
 
     // Heartbeat: ping when quiet, and drop a socket that has gone silent (half-open connections never fire onclose).
     const heartbeat = setInterval(() => {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!ws) return;
       const quiet = Date.now() - lastHeard;
+      // A connection attempt that hangs (common when phones switch networks) is dropped too.
+      if (ws.readyState === WebSocket.CONNECTING) { if (quiet > DEAD_MS) drop(); return; }
+      if (ws.readyState !== WebSocket.OPEN) return;
       if (quiet > DEAD_MS) drop();
       else if (quiet > QUIET_MS) ws.send("ping");
     }, 4000);
@@ -220,11 +246,9 @@ export function useMatchFeed(matchId: string): MatchFeed {
       window.removeEventListener("online", onOnline);
       ws?.close();
     };
-  }, [matchId, attempt, applyBalls, refreshSide]);
+  }, [matchId, attempt, side, applyBalls, refreshSide]);
 
-  return {
-    match, balls, chat, leaderboard, lastOver, connection, catchUp, summaries, hub, loadError,
-    dismissCatchUp: () => setCatchUp(null),
-    retry: () => setAttempt((a) => a + 1),
-  };
+  const dismissCatchUp = useCallback(() => setCatchUp(null), []);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+  return { match, balls, chat, leaderboard, lastOver, connection, catchUp, summaries, hub, loadError, dismissCatchUp, retry };
 }

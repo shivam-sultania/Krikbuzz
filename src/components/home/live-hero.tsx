@@ -7,7 +7,7 @@ import { Stumps } from "../brand";
 import { BallChip } from "../match/ball-chip";
 
 export function LiveHero({ matchId }: { matchId: string }) {
-  const { match, balls, loadError, retry } = useMatchFeed(matchId);
+  const { match, balls, loadError, retry } = useMatchFeed(matchId, { side: false });
 
   if (loadError) {
     return (

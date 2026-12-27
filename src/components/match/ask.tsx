@@ -21,9 +21,11 @@ export function Ask({ matchId }: { matchId: string }) {
   const recRef = useRef<Recognition | null>(null);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- speech support is only known in the browser
   useEffect(() => setCanSpeak(!!speechApi()), []);
+  // Leaving the Ask tab mid-question stops the microphone.
+  useEffect(() => () => recRef.current?.stop(), []);
   const { user, token } = useAuth();
   const [question, setQuestion] = useState("");
-  const [history, setHistory] = useState<{ q: string; a: string; source: "ai" | "rules" }[]>([]);
+  const [history, setHistory] = useState<{ id: number; q: string; a: string; source: "ai" | "rules" }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +35,7 @@ export function Ask({ matchId }: { matchId: string }) {
     setError(null);
     try {
       const r = await api<{ answer: string; source?: "ai" | "rules" }>(`/api/matches/${matchId}/ask`, { token, body: { question: q } });
-      setHistory((h) => [{ q, a: r.answer, source: r.source ?? "rules" }, ...h].slice(0, 10));
+      setHistory((h) => [{ id: Date.now(), q, a: r.answer, source: r.source ?? "rules" }, ...h].slice(0, 10));
       setQuestion("");
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't get an answer");
@@ -112,8 +114,8 @@ export function Ask({ matchId }: { matchId: string }) {
       {listening && <p className="text-sm font-medium text-leather" role="status">Listening… ask your question</p>}
       {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
       <ul className="space-y-3" aria-live="polite">
-        {history.map((h, i) => (
-          <li key={i} className="text-sm">
+        {history.map((h) => (
+          <li key={h.id} className="text-sm">
             <p className="font-medium">{h.q}</p>
             <p className="mt-1 rounded-lg bg-muted px-3 py-2">
               {h.a}

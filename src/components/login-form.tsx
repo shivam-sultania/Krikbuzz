@@ -25,7 +25,8 @@ export function LoginForm() {
     try {
       if (mode === "login") await login(email, password);
       else await signup(name, email, password);
-      router.push(next?.startsWith("/") ? next : "/");
+      // Same-site paths only ("//host" or "/\\host" would leave the site).
+      router.push(next && /^\/(?![/\\])/.test(next) ? next : "/");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
     } finally {

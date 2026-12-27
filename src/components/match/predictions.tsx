@@ -33,6 +33,13 @@ export function Predictions({ match, balls, lastOver, leaderboard }: {
   const next = nextStarted ? null : rawNext;
   const nextKey = next ? keyOf(next) : null;
 
+  // Another account's picks must never show: start over when the signed-in user changes.
+  const [pickOwner, setPickOwner] = useState(token);
+  if (pickOwner !== token) {
+    setPickOwner(token);
+    setPicks([]);
+  }
+
   const loadPicks = useCallback(async () => {
     if (!token) return;
     try {
@@ -128,15 +135,14 @@ export function Predictions({ match, balls, lastOver, leaderboard }: {
           </p>
         ) : next ? (
           <>
-            <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label={`Runs in over ${next.over + 1}`}>
+            <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label={`Predict the runs in over ${next.over + 1}: one tap locks your pick in`}>
               {BUCKETS.map((b) => {
                 const chosen = mine?.bucket === b;
                 return (
                   <button
                     key={b}
                     type="button"
-                    role="radio"
-                    aria-checked={chosen}
+                    aria-pressed={chosen}
                     disabled={!!mine || !!pending}
                     onClick={() => predict(b)}
                     className={cn(

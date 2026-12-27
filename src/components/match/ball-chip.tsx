@@ -29,12 +29,12 @@ const STYLE: Record<Ball["event"], string> = {
 };
 
 export function BallChip({ ball, fresh, onSelect, selected }: { ball: Ball; fresh?: boolean; onSelect?: () => void; selected?: boolean }) {
+  // A button only when tapping it does something (shows the commentary); otherwise a plain label.
+  const Tag = onSelect ? "button" : "span";
   return (
-    <button
-      type="button"
-      onClick={onSelect}
+    <Tag
+      {...(onSelect ? { type: "button" as const, onClick: onSelect, "aria-pressed": selected } : { role: "img" })}
       aria-label={`${ball.label}: ${ball.commentary ?? chipText(ball)}`}
-      aria-pressed={selected}
       className={cn(
         "inline-flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums transition",
         "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/60",
@@ -44,6 +44,6 @@ export function BallChip({ ball, fresh, onSelect, selected }: { ball: Ball; fres
       )}
     >
       {chipText(ball)}
-    </button>
+    </Tag>
   );
 }

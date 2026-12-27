@@ -25,7 +25,7 @@ export function Chat({ matchId, messages, balls = [] }: { matchId: string; messa
   const [unseen, setUnseen] = useState(0);
   const listRef = useRef<HTMLOListElement>(null);
   const stick = useRef(true);
-  const seenCount = useRef(messages.length);
+  const lastSeenId = useRef(messages.at(-1)?.id ?? 0);
 
   // Chat messages plus the last few wickets and sixes, in time order.
   const moments = balls.filter((b) => b.event === "wicket" || b.event === "six").slice(-30);
@@ -34,15 +34,17 @@ export function Chat({ matchId, messages, balls = [] }: { matchId: string; messa
     ...moments.map((b) => ({ kind: "ball" as const, ts: b.ts, b })),
   ].sort((a, b) => a.ts - b.ts);
 
+  const lastMomentSeq = moments.at(-1)?.seq;
   // Follow new rows only if the reader is already at the bottom; otherwise count unseen messages.
   useEffect(() => {
     const el = listRef.current;
-    const added = messages.length - seenCount.current;
-    seenCount.current = messages.length;
+    // Count by id: the list is capped at 100 and replaced on reconnect, so its length stops changing.
+    const added = messages.filter((m) => m.id > lastSeenId.current).length;
+    lastSeenId.current = messages.at(-1)?.id ?? lastSeenId.current;
     if (!el) return;
     if (stick.current) el.scrollTop = el.scrollHeight;
     else if (added > 0) setUnseen((n) => n + added);
-  }, [messages.length, moments.length]);
+  }, [messages, lastMomentSeq]);
 
   const toBottom = () => {
     const el = listRef.current;

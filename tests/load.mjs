@@ -27,7 +27,7 @@ await Promise.all(Array.from({ length: CLIENTS }, (_, c) => new Promise((resolve
   setTimeout(() => setTimeout(() => ws.close(), SECONDS * 1000), 0);
 })));
 
-console.log(`${open}/${CLIENTS} clients connected${errors ? `, ${errors} errors` : ""}${hubs.size ? ` · hubs: ${[...hubs].map(([h, n]) => `${h}=${n}`).join(", ")}` : ""}`);
+console.log(`${open}/${CLIENTS} clients connected${errors ? `, ${errors} errors` : ""}`);
 console.log(`listening for ${SECONDS} s…`);
 await new Promise((r) => setTimeout(r, SECONDS * 1000 + 500));
 
@@ -43,6 +43,7 @@ for (const s of seqs) {
   spreads.push(Math.max(...t) - Math.min(...t));
 }
 const pct = (a, p) => a.length ? [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))] : NaN;
+if (hubs.size) console.log(`hubs: ${[...hubs].map(([h, n]) => `${h}=${n}`).join(", ")}`);
 console.log(`balls: ${seqs.length} · deliveries: ${latencies.length} · missing: ${missing}`);
 console.log(`latency from server ms: p50 ${pct(latencies, 0.5)} · p95 ${pct(latencies, 0.95)} · max ${Math.max(...latencies)}`);
 console.log(`spread across clients ms: p50 ${pct(spreads, 0.5)} · max ${Math.max(...spreads)}`);

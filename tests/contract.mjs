@@ -163,9 +163,9 @@ await check("abusive message → 422", async () => {
 });
 await check("more than 5 messages in 10 seconds → 429", async () => {
   await sleep(10_500);
-  const codes = [];
-  for (let i = 0; i < 6; i++) codes.push((await api("/api/matches/demo/chat", { method: "POST", token: fan, body: { text: `msg ${i}` } })).status);
-  assert(codes.slice(0, 5).every((c) => c === 201) && codes[5] === 429, `statuses ${codes}`);
+  // Sent together, so all six fall inside the 10-second window however long moderation takes.
+  const codes = (await Promise.all(Array.from({ length: 6 }, (_, i) => api("/api/matches/demo/chat", { method: "POST", token: fan, body: { text: `msg ${i}` } })))).map((r) => r.status);
+  assert(codes.filter((c) => c === 201).length === 5 && codes.filter((c) => c === 429).length === 1, `statuses ${codes}`);
 });
 
 console.log("\nAsk");

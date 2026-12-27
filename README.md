@@ -23,7 +23,7 @@ You can also sign up with any email; new accounts are fans.
 
 | Req | Status | Where / notes |
 |---|---|---|
-| **M1** Auth and roles | ✅ Done | Sign up / log in (bcrypt in Postgres, HS256 JWT, Bearer auth). `fan` and `admin` roles enforced on the server: `simulate` and fixture sync return 403 for fans. |
+| **M1** Auth and roles | ✅ Done | Sign up / log in (bcrypt in Postgres, HS256 JWT, Bearer auth). `fan` and `admin` roles enforced on the server: `simulate`, fixture sync and the admin API return 403 for fans. Admin rights are checked against the database on every admin action, so role changes apply at once. Admin page (`/admin`): every user, search, and fan ⇄ admin role changes (you can't change your own role; there is always at least one admin). |
 | **M2** Live feed | ✅ Done | Every delivery stored with an increasing `seq`. Scoreboard shows runs, wickets, overs (legal balls only) and run rate, plus target and required rate in the chase. |
 | **M3** Realtime | ✅ Done | WebSocket fan-out from a Durable Object (sub-second). Reconnecting clients send `since=<last seq>` and get every missed ball in order, then `{"type":"synced"}`, then live balls. The page shows a "you missed N balls" summary; it detects dropped connections with the browser's offline event and a heartbeat. |
 | **M4** Predictions | ✅ Done | Predict the next over's runs bucket (`0-5`, `6-10`, `11+`) for the whole current over; locked when the over's first ball is bowled; one per fan per over; 10 points for the right bucket, 3 for the adjacent one; live leaderboard; per-season points page. |
@@ -62,7 +62,8 @@ POST /api/matches/:id/simulate                admin only
 
 Other WebSocket message types (`synced`, `chat`, `over_summary`, `leaderboard`, `next_over`, `game_start`,
 `commentary`, `innings_summary`) carry their own `type`. Extra endpoints: `/api/matches/:id/chat` (GET),
-`/api/matches/:id/summaries`, `/api/push/key`, `/api/matches/:id/push`, `/api/leagues`, `/api/seasons/:id[...]`, `/api/history/matches/:id`, `/api/home`,
+`/api/matches/:id/summaries`, `/api/push/key`, `/api/matches/:id/push`, `/api/admin/users` and
+`/api/admin/users/:id/role` (admin), `/api/leagues`, `/api/seasons/:id[...]`, `/api/history/matches/:id`, `/api/home`,
 `/api/calendar`.
 
 ## Setup
@@ -94,6 +95,7 @@ Checks: `npm run typecheck` · `npm run lint` · `npm test` · `npm run build` (
 |---|---|
 | `npm test` | 25 unit tests (Vitest): scoring (legal balls, overs, run rate, chase maths, retirements), prediction buckets and points, stats from balls, the rule-based Ask (answers from data, refuses the rest), the AI context (only balls bowled so far), AI fallbacks, the moderation filter, the Redis protocol parser, and Web Push encryption checked against an independent decoder. |
 | `npm run test:contract -- <baseUrl>` | 21 contract tests against a running server: health, signup/login (and 401), matches, `balls?since`, a ball every ≤ 3 s, WebSocket `type:"ball"` with increasing `seq`, reconnect replay (missed balls in order before `synced` and live ones), predictions (401, 400, 201, duplicate 409, locked over 409), leaderboard, chat (201, 422, 429), ask, simulate (403 fan, 200 admin). Default base URL `http://127.0.0.1:8787`. |
+| `npm run test:reconnect -- <baseUrl> 50` | 50 clients reconnect at the same moment with an old `since`; each must get every missed ball exactly once, in order, before `synced`. Locally: 50/50 across both hubs. |
 | `npm run test:load -- <baseUrl> 50 30` | The realtime check from the brief: 50 WebSocket clients for 30 s; passes if every ball reaches every client within 1 s. Locally through both Redis hubs: 50/50 clients, 0 missed, max 40 ms. |
 
 ### Deploy (Cloudflare Workers, free plan)

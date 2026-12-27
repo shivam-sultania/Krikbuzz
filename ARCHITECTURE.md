@@ -49,10 +49,11 @@ Without `REDIS_URL`, `/ws` connects straight to the MatchRoom, which also fans o
   next `seq`, stores it in SQLite, and broadcasts it (Redis publish → both hubs → every client). When an over ends it
   scores predictions and broadcasts `over_summary` and the leaderboard; when an innings ends it broadcasts the G2
   summary.
-- **Connect / reconnect (M3).** The client sends `since=<last seq>`. The hub asks the room for every ball after that
-  seq, then accepts the socket and sends those balls, then `synced`, with no await in between, so live balls always
-  come after missed ones. If a ball was published during that hand-off, the client sees a `seq` gap and fetches it over
-  `GET /balls?since=`, so nothing is lost. Duplicates are dropped by `seq`.
+- **Connect / reconnect (M3).** The client sends `since=<last seq>`. The hub first makes sure its Redis subscription is
+  confirmed, then accepts the socket and holds any live messages for it, asks the room for every ball after `since`,
+  sends those balls and `synced`, and only then releases the held messages, dropping any ball at or below the catch-up
+  point. So each client gets every ball exactly once, in order, with no gap, even when many reconnect at once
+  (`npm run test:reconnect`). If Redis is down, the hub hands the fan to the MatchRoom directly.
 - **Predict (M4).** The open over is the first one not yet started, so fans can pick for the whole current over. The
   room rejects picks for started overs (409) and duplicates (one row per fan per over).
 - **Chat (M5).** Rate limit (5 per 10 s), word filter, then the Gemini verdict (422 with a reason), then broadcast.
@@ -79,6 +80,8 @@ Without `REDIS_URL`, `/ws` connects straight to the MatchRoom, which also fans o
 | `batting`, `bowling` | Per-player innings figures (precomputed for fast season stats) |
 | `players`, `match_players` | Cricsheet registry ids and squads; Commons photo URL and credit |
 | `fixtures` | Upcoming matches from Sportmonks (next 60 days) |
+
+Admin role changes write `users.role`; admin actions read the role from the database rather than the token.
 
 ### MatchRoom Durable Object (SQLite, one per live match)
 

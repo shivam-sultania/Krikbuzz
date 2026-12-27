@@ -34,6 +34,12 @@ The competition's API contract and requirements (M1–M7, G1–G2) are the spec:
 - Fan points per season: `LIVE_MATCH_SEASONS` (`worker/src/history.ts`) maps each live match to a season. `GET /api/seasons/:id/me`
   (signed in, not cached) asks each of that season's MatchRooms for `fanGames` (stored predictions plus the `games` and `overs`
   tables) and ranks the fan by season total. The season page shows a "My points" tab when the season has live matches.
+- Admin: `/admin` page and `worker/src/admin.ts` (`GET /api/admin/users?q=&page=`, `POST /api/admin/users/:id/role`).
+  Admin checks use `freshUser()` (role read from the database), since tokens last 7 days; `/api/auth/me` too, and the
+  frontend refreshes the user from it on load. No self role changes; at least one admin always remains.
+- Build: `npm run build` = `next build` + `scripts/flatten-segments.mjs` (the export writes segment prefetch files as
+  `__next.<seg>/<file>.txt` but the router requests `__next.<seg>.<file>.txt`; without it every prefetch 404s).
+  React Compiler is NOT enabled: memoise callbacks passed into effects (e.g. `useCallback`).
 - Auth: our own `users` table (RLS on, so Supabase's public API can't read it). Passwords hashed in Postgres with
   `extensions.crypt(..., gen_salt('bf', 8))` to keep Worker CPU under the free plan's 10 ms. HS256 JWTs signed with
   `JWT_SECRET`. Emails in `ADMIN_EMAILS` get the admin role at sign-up.

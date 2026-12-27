@@ -108,6 +108,8 @@ npm run deploy                           # builds the frontend and deploys the W
 
 `ADMIN_EMAILS` (comma-separated) lists emails that get the admin role at sign-up. The first deploy asks you to register a workers.dev subdomain in the Cloudflare dashboard (Workers & Pages).
 
+After that, every push to `main` deploys automatically once CI passes (`.github/workflows/ci.yml`). It needs two GitHub repository secrets: `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template) and `CLOUDFLARE_ACCOUNT_ID`.
+
 ## Environment variables
 
 See [.env.example](.env.example). `DATABASE_URL` (Supabase transaction pooler), `DATABASE_URL_DIRECT` (migrations

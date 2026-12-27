@@ -105,7 +105,9 @@ The competition's API contract and requirements (M1–M7, G1–G2) are the spec:
 - Calendar: floodlit month banner, chips with a league bar and team-colour underlines (winner bold), gold for knockouts, trophy for finals.
 
 ## Deployment
-- Live: https://krikbuzz-live.shivam-krikbuzz.workers.dev (`npm run deploy`; secrets uploaded with `wrangler secret`, not `.env`).
+- Live: https://krikbuzz-live.shivam-krikbuzz.workers.dev Pushes to `main` deploy via GitHub Actions after CI passes
+  (repo secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`); `npm run deploy` still works from a laptop. App secrets live in
+  Cloudflare (`wrangler secret`), not `.env` or GitHub.
 - On a home connection, 50 simultaneous new connections get delayed 1-9 s by the network (also for plain HTTP), so the
   reconnect burst test can show stalls at 50 clients; 15 clients pass every time.
 

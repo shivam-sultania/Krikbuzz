@@ -1,6 +1,6 @@
 // AI guardrails: grounded context, rule-based answers that never invent numbers, refusals, fallbacks and moderation.
-import { describe, expect, it } from "vitest";
-import { askAi, matchContext, summarizeInnings } from "../src/ai";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { askAi, matchContext, summarizeInnings, ungroundedNumbers } from "../src/ai";
 import { answerQuestion } from "../src/ask";
 import { moderate } from "../src/moderation";
 import { statsFrom } from "../../shared/stats";
@@ -52,6 +52,42 @@ describe("AI context and fallbacks", () => {
     expect(s.highlights).toHaveLength(3);
     expect(s.score).toBe("155/8 (20.0 ov)");
     expect(s.highlights[0]).toMatch(/\d+ off \d+ balls/);
+  });
+});
+
+describe("AI replies are checked against the data", () => {
+  const balls = replayBalls(1, 60);
+  const state = stateOf(balls);
+  const { batting } = statsFrom(balls);
+  const top = [...batting].sort((a, b) => b.runs - a.runs)[0];
+  const withKey = { GEMINI_API_KEY: "test" } as unknown as Env;
+  /** Makes the next Gemini call return this JSON. */
+  const geminiSays = (reply: object) => vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] } }] })));
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("finds numbers that are not in the data", () => {
+    expect(ungroundedNumbers("Kohli has 48 off 30", "Kohli: 48 (30 balls)")).toEqual([]);
+    expect(ungroundedNumbers("Kohli has 73 off 30", "Kohli: 48 (30 balls)")).toEqual(["73"]);
+  });
+
+  it("uses a grounded AI answer", async () => {
+    geminiSays({ onTopic: true, answer: `${top.name} leads with ${top.runs} runs.` });
+    expect(await askAi(withKey, "top scorer?", balls, state)).toEqual({ answer: `${top.name} leads with ${top.runs} runs.`, source: "ai" });
+  });
+
+  it("replaces an AI answer that invents a number with the rule-based one", async () => {
+    geminiSays({ onTopic: true, answer: `${top.name} leads with 987 runs.` });
+    const r = await askAi(withKey, "who is the top scorer?", balls, state);
+    expect(r.source).toBe("rules");
+    expect(r.answer).not.toContain("987");
+    expect(r.answer).toContain(`${top.runs} run`);
+  });
+
+  it("replaces an AI innings summary that invents a number", async () => {
+    const all = replayBalls(1);
+    geminiSays({ summary: "A big total of 999.", highlights: ["a", "b", "c"] });
+    expect((await summarizeInnings(withKey, all, stateOf(all), 1, 1)).source).toBe("rules");
   });
 });
 

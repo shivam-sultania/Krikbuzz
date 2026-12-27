@@ -144,6 +144,10 @@ the browser with DevTools offline mode.
 - **Untrusted input stays data.** The fan's question goes inside `<question>` tags with an instruction to treat it only
   as a question. Off-topic or rule-breaking requests make the model return `onTopic:false`, which we turn into a fixed
   refusal instead of using its text. Tested with "who will win?" and "ignore previous instructions…".
+- **Every number is checked.** `ungroundedNumbers()` lists any number in an Ask answer or innings summary that does not
+  appear in the data the model was given (or the fan's question). If there is one, the AI text is discarded and the
+  rule-based answer is used. The data includes run rates and the required rate, so the model never needs to calculate.
+  Unit-tested with a stubbed Gemini reply that invents a number.
 - **Structured output, checked.** Replies are JSON (`{onTopic, answer}`, `{summary, highlights[3]}`,
   `{lines[]}` with one line per ball); anything malformed is thrown away.
 - **Deterministic fallback.** If the AI fails, times out, is off-topic-confused or out of quota, `ask.ts` answers from

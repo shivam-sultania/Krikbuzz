@@ -5,9 +5,11 @@ const BLOCKED = [/\bf+u+c+k+/i, /\bs+h+i+t+\b/i, /\bb+i+t+c+h+/i, /\bc+u+n+t+/i,
 
 export type Verdict = { allowed: true; by: "ai" | "filter" } | { allowed: false; reason: string; by: "ai" | "filter" };
 
-export async function moderate(env: Env, text: string, allowAi = true): Promise<Verdict> {
+/** `allowAi` is checked only after the word filter passes, so blocked messages don't spend the AI budget. */
+export async function moderate(env: Env, text: string, allowAi: boolean | (() => boolean) = true): Promise<Verdict> {
   if (BLOCKED.some((r) => r.test(text))) return { allowed: false, reason: "Message blocked: please keep the chat friendly", by: "filter" };
-  const ai = allowAi ? await moderateAi(env, text) : null;
+  const useAi = typeof allowAi === "function" ? allowAi() : allowAi;
+  const ai = useAi ? await moderateAi(env, text) : null;
   if (ai && !ai.allowed) return { allowed: false, reason: `Message blocked: ${ai.reason}`, by: "ai" };
   return { allowed: true, by: ai ? "ai" : "filter" };
 }

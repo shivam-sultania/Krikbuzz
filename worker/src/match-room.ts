@@ -21,7 +21,10 @@ const ASK_LIMIT = 5; // questions per user per minute
 // Commentary and summaries are cached per source ball/innings (the replay repeats), so they only need calls once.
 const AI_BUDGET = { ask: 280, moderation: 150, commentary: 60, summary: 10 } as const;
 const MAX_PUSH_SUBS = 500;
-const PUSH_PER_WICKET = 40; // stays under the Workers free plan's 50 outgoing requests per invocation
+const PUSH_PER_WICKET = 20; // with AI calls, stays under the Workers free plan's 50 outgoing requests per invocation
+// Browser push services only, so the Worker never POSTs to arbitrary URLs.
+const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
+const PUBLISH_QUEUE_MAX = 200; // messages waiting for Redis before the oldest are dropped
 
 export type Result<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 const fail = (status: number, error: string): Result<never> => ({ ok: false, status, error });
@@ -51,6 +54,8 @@ export class MatchRoom extends DurableObject<Env> {
   // Commentary requests in flight (by "src:innings:over"), and sent balls still waiting for their AI line.
   private commentaryInFlight = new Set<string>();
   private commentaryWaiting = new Map<string, { seq: number; game: number }>();
+  private commentaryRetryAt = new Map<string, number>();
+  private publishQueued = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -187,6 +192,8 @@ export class MatchRoom extends DurableObject<Env> {
     if (overDone) this.finishOver(ball.game, ball.innings, ball.over);
     if (inningsDone) this.onInningsEnd(ball.game, inningsNo, st.gameIdx);
     if (gameDone) {
+      // Overs that were never bowled (all out, chase completed) can't be scored: drop those picks.
+      this.sql.exec("DELETE FROM predictions WHERE game = ? AND points IS NULL", st.gameNumber);
       st.gameIdx = (st.gameIdx + 1) % SIM_GAMES.length;
       st.gameNumber++;
       st.inningsIdx = 0;
@@ -234,7 +241,7 @@ export class MatchRoom extends DurableObject<Env> {
   private notifyWicket(ball: Ball) {
     if (!this.env.VAPID_PUBLIC_KEY || !this.env.VAPID_PRIVATE_KEY) return;
     const subs = this.sql
-      .exec<{ endpoint: string; p256dh: string; auth: string }>("SELECT endpoint, p256dh, auth FROM push_subs ORDER BY created_at DESC LIMIT ?", PUSH_PER_WICKET)
+      .exec<{ endpoint: string; p256dh: string; auth: string }>("SELECT endpoint, p256dh, auth FROM push_subs ORDER BY RANDOM() LIMIT ?", PUSH_PER_WICKET)
       .toArray();
     if (!subs.length) return;
     const payload = {
@@ -256,7 +263,9 @@ export class MatchRoom extends DurableObject<Env> {
   setPush(sub: unknown, enabled: boolean): Result<{ enabled: boolean }> {
     const s = sub as Partial<PushSubscriptionJson> | null;
     const endpoint = typeof s?.endpoint === "string" ? s.endpoint : "";
-    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000) return fail(400, "subscription.endpoint must be an https URL");
+    let host = "";
+    try { host = new URL(endpoint).hostname; } catch { /* invalid */ }
+    if (!endpoint.startsWith("https://") || endpoint.length > 1000 || !PUSH_HOSTS.test(host)) return fail(400, "subscription.endpoint must be a browser push service URL");
     if (!enabled) {
       this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", endpoint);
       return { ok: true, data: { enabled: false } };
@@ -271,7 +280,7 @@ export class MatchRoom extends DurableObject<Env> {
   /** Asks the AI for one over's commentary (one call per over, cached for every later replay). */
   private prefetchCommentary(src: number, innIdx: number, over: number) {
     const key = `${src}:${innIdx}:${over}`;
-    if (this.commentaryInFlight.has(key)) return;
+    if (this.commentaryInFlight.has(key) || (this.commentaryRetryAt.get(key) ?? 0) > Date.now()) return;
     const balls = SIM_GAMES[src].innings[innIdx].balls;
     const idxs = balls.flatMap((b, i) => (b.o === over ? [i] : []));
     const cached = this.sql.exec<{ n: number }>(
@@ -289,7 +298,10 @@ export class MatchRoom extends DurableObject<Env> {
     this.commentaryInFlight.add(key);
     commentaryLines(this.env, facts)
       .then((lines) => {
-        if (!lines) return;
+        if (!lines) {
+          this.commentaryRetryAt.set(key, Date.now() + 60_000); // don't retry this over on every ball
+          return;
+        }
         idxs.forEach((i, n) => {
           this.sql.exec("INSERT OR REPLACE INTO commentary_cache (src, innings, idx, text) VALUES (?, ?, ?, ?)", src, innIdx, i, lines[n]);
           const waiting = this.commentaryWaiting.get(`${src}:${innIdx}:${i}`);
@@ -341,7 +353,10 @@ export class MatchRoom extends DurableObject<Env> {
   private publish(text: string) {
     const url = this.env.REDIS_URL;
     if (!url) return;
+    if (this.publishQueued >= PUBLISH_QUEUE_MAX) return; // Redis is stuck: drop rather than grow without limit
+    this.publishQueued++;
     this.pubChain = this.pubChain.then(async () => {
+      this.publishQueued--;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           if (!this.pub) this.pub = RedisConnection.open(url);
@@ -442,6 +457,12 @@ export class MatchRoom extends DurableObject<Env> {
   private isStarted(game: number, innings: number, over: number) {
     const lb = this.state.lastBowled;
     return lb !== null && overKey(game, innings, over) <= overKey(lb.game, lb.innings, lb.over);
+  }
+
+  /** `{"balls":[...]}` built from the stored JSON, so a big replay costs the Worker no parsing or re-encoding. */
+  getBallsJson(since: number): string {
+    const rows = this.sql.exec<{ json: string }>("SELECT json FROM balls WHERE seq > ? ORDER BY seq", since).toArray();
+    return `{"balls":[${rows.map((r) => r.json).join(",")}]}`;
   }
 
   getBalls(since: number): Ball[] {
@@ -567,7 +588,7 @@ export class MatchRoom extends DurableObject<Env> {
     recent.push(now);
     this.chatTimes.set(user.id, recent);
 
-    const verdict = await moderate(this.env, clean, this.takeAi("moderation"));
+    const verdict = await moderate(this.env, clean, () => this.takeAi("moderation"));
     if (!verdict.allowed) return fail(422, verdict.reason);
 
     const row = this.sql
@@ -583,7 +604,7 @@ export class MatchRoom extends DurableObject<Env> {
     return this.sql
       .exec<{ id: number; user_id: string; user_name: string; text: string; ts: number }>(
         "SELECT id, user_id, user_name, text, ts FROM chat ORDER BY id DESC LIMIT ?",
-        Math.min(Math.max(limit, 1), 100),
+        Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 100) : 50,
       )
       .toArray()
       .reverse()
@@ -599,7 +620,8 @@ export class MatchRoom extends DurableObject<Env> {
     recent.push(now);
     this.askTimes.set(user.id, recent);
 
-    return { ok: true, data: await askAi(this.env, question, this.getGameBalls(), this.getState(), this.takeAi("ask")) };
+    const balls = this.getGameBalls();
+    return { ok: true, data: await askAi(this.env, question, balls, this.getState(), balls.length > 0 && this.takeAi("ask")) };
   }
 
   /** Innings summaries for the current game (earlier games' would spoil the replay). */

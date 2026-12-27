@@ -50,7 +50,9 @@ async function gemini<T>(env: Env, system: string, prompt: string, maxTokens: nu
 
 /** A compact, factual description of the balls given: scores, batting and bowling cards, wickets and recent overs. */
 export function matchContext(balls: Ball[], state: Pick<MatchState, "title" | "innings">): string {
-  const lines: string[] = [`Match: ${state.title}. Status: in progress; only the balls listed below have been bowled.`];
+  // A neutral title: the real match's name could let the model recall its result.
+  const teams = [...new Set(balls.flatMap((b) => [b.battingTeam, b.bowlingTeam]))].join(" v ") || state.title;
+  const lines: string[] = [`Match: a T20 match, ${teams}. Status: in progress; only the balls listed below have been bowled.`];
   for (const inn of state.innings) lines.push(`Innings ${inn.innings}: ${inn.team} ${inn.score.runs}/${inn.score.wickets} in ${inn.score.overs} overs.`);
   const last = balls.at(-1);
   if (last?.target !== null && last?.target !== undefined) {

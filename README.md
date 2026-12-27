@@ -3,7 +3,7 @@
 Live cricket, ball by ball: a realtime scoreboard, per-over predictions with a live leaderboard, fan chat with AI
 moderation, AI commentary and "Ask the match", plus a historical archive of 2,503 IPL, BBL and World Cup matches.
 
-- **Live app:** _LIVE_URL_ (the demo match runs around the clock)
+- **Live app:** https://krikbuzz-live.shivam-krikbuzz.workers.dev (the demo match runs around the clock)
 - **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 The always-live demo match (`demo`) replays the real IPL 2026 final (Gujarat Titans v Royal Challengers Bengaluru)
@@ -96,17 +96,17 @@ Checks: `npm run typecheck` · `npm run lint` · `npm test` · `npm run build` (
 | `npm test` | 25 unit tests (Vitest): scoring (legal balls, overs, run rate, chase maths, retirements), prediction buckets and points, stats from balls, the rule-based Ask (answers from data, refuses the rest), the AI context (only balls bowled so far), AI fallbacks, the moderation filter, the Redis protocol parser, and Web Push encryption checked against an independent decoder. |
 | `npm run test:contract -- <baseUrl>` | 21 contract tests against a running server: health, signup/login (and 401), matches, `balls?since`, a ball every ≤ 3 s, WebSocket `type:"ball"` with increasing `seq`, reconnect replay (missed balls in order before `synced` and live ones), predictions (401, 400, 201, duplicate 409, locked over 409), leaderboard, chat (201, 422, 429), ask, simulate (403 fan, 200 admin). Default base URL `http://127.0.0.1:8787`. |
 | `npm run test:reconnect -- <baseUrl> 50` | 50 clients reconnect at the same moment with an old `since`; each must get every missed ball exactly once, in order, before `synced`. Locally: 50/50 across both hubs. |
-| `npm run test:load -- <baseUrl> 50 30` | The realtime check from the brief: 50 WebSocket clients for 30 s; passes if every ball reaches every client within 1 s. Locally through both Redis hubs: 50/50 clients, 0 missed, max 40 ms. |
+| `npm run test:load -- <baseUrl> 50 30` | The realtime check from the brief: 50 WebSocket clients for 30 s; passes if every ball reaches every client within 1 s. On the live link through both Redis hubs: 50/50 clients, 0 missed, all clients within 23 ms of each other. |
 
 ### Deploy (Cloudflare Workers, free plan)
 
 ```bash
 npx wrangler login
-npx wrangler secret put DATABASE_URL     # repeat for JWT_SECRET, GEMINI_API_KEY, REDIS_URL, CRICKET_API_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY
+npx wrangler secret put DATABASE_URL     # repeat for JWT_SECRET, ADMIN_EMAILS, GEMINI_API_KEY, REDIS_URL, CRICKET_API_KEY, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY
 npm run deploy                           # builds the frontend and deploys the Worker
 ```
 
-Set `ADMIN_EMAILS` in `wrangler.jsonc` (or as a secret) for emails that should get the admin role at sign-up.
+`ADMIN_EMAILS` (comma-separated) lists emails that get the admin role at sign-up. The first deploy asks you to register a workers.dev subdomain in the Cloudflare dashboard (Workers & Pages).
 
 ## Environment variables
 

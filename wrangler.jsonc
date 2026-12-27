@@ -24,8 +24,8 @@
   ],
   // Safety net that keeps the demo simulator running.
   "triggers": { "crons": ["* * * * *"] },
+  // Secrets (wrangler secret put): DATABASE_URL, JWT_SECRET, ADMIN_EMAILS, GEMINI_API_KEY, REDIS_URL, VAPID_*, CRICKET_API_KEY.
   "vars": {
-    "ADMIN_EMAILS": "",
     "CORS_ORIGINS": "http://localhost:3000"
   },
   "observability": { "enabled": true }

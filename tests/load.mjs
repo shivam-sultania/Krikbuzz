@@ -8,10 +8,12 @@ const SECONDS = Number(process.argv[4] ?? 30);
 
 const received = new Map(); // seq -> { ts, times: Map<client, receivedAt> }
 const hubs = new Map();
+const sockets = [];
 let open = 0, errors = 0;
 
 await Promise.all(Array.from({ length: CLIENTS }, (_, c) => new Promise((resolve) => {
   const ws = new WebSocket(`${BASE}/ws?matchId=demo`);
+  sockets.push(ws);
   ws.onopen = () => { open++; resolve(); };
   ws.onerror = () => { errors++; resolve(); };
   ws.onmessage = (e) => {
@@ -20,19 +22,22 @@ await Promise.all(Array.from({ length: CLIENTS }, (_, c) => new Promise((resolve
     const m = JSON.parse(e.data);
     if (m.type === "synced" && m.hub) hubs.set(m.hub, (hubs.get(m.hub) ?? 0) + 1);
     if (m.type !== "ball") return;
-    const r = received.get(m.seq) ?? { ts: m.ts, times: new Map() };
+    const r = received.get(m.seq) ?? { ts: m.ts, first: at, times: new Map() };
     r.times.set(c, at);
     received.set(m.seq, r);
   };
-  setTimeout(() => setTimeout(() => ws.close(), SECONDS * 1000), 0);
 })));
 
 console.log(`${open}/${CLIENTS} clients connected${errors ? `, ${errors} errors` : ""}`);
 console.log(`listening for ${SECONDS} s…`);
-await new Promise((r) => setTimeout(r, SECONDS * 1000 + 500));
+const allOpenAt = Date.now();
+await new Promise((r) => setTimeout(r, SECONDS * 1000));
+const endAt = Date.now();
+await new Promise((r) => setTimeout(r, 1500)); // let in-flight balls arrive
+for (const ws of sockets) ws.close();
 
-// Ignore the first and last ball (clients may still be connecting or closing).
-const seqs = [...received.keys()].sort((a, b) => a - b).slice(1, -1);
+// Only balls bowled after every client connected and before the listening window ended.
+const seqs = [...received.keys()].filter((s) => received.get(s).first > allOpenAt && received.get(s).first <= endAt).sort((a, b) => a - b);
 const latencies = [], spreads = [];
 let missing = 0;
 for (const s of seqs) {

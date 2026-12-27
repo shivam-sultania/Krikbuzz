@@ -246,7 +246,8 @@ export default {
       const name = `hub-${n}`;
       const hubReq = new Request(req, { headers: new Headers(req.headers) });
       hubReq.headers.set("X-Hub", name);
-      return env.WS_HUB.get(env.WS_HUB.idFromName(name)).fetch(hubReq);
+      // ".sin" objects were created in Singapore, which reaches the Mumbai Redis (a Hong Kong-placed hub could not).
+      return env.WS_HUB.get(env.WS_HUB.idFromName(`${name}.sin`), { locationHint: "apac" }).fetch(hubReq);
     }
 
     if (url.pathname.startsWith("/api/")) {

@@ -47,7 +47,8 @@ The competition's API contract and requirements (M1–M7, G1–G2) are the spec:
   `?hub=0|1`). The MatchRoom publishes every message to Redis channel `krikbuzz:match:<id>`; each hub subscribes while it has
   clients and fans out. Catch-up comes from `MatchRoom.catchUp(since)`; `synced` carries the hub name ("Live via hub-0").
   Minimal Redis client over `cloudflare:sockets` in `worker/src/redis.ts`. Without `REDIS_URL`, `/ws` goes straight to the
-  MatchRoom. Redis Cloud free (no command limit; ~35k publishes/day). Local testing: `docker run -p 6379:6379 redis:7-alpine`
+  MatchRoom. Hub objects are named `hub-N.sin` (location hint apac): a hub Cloudflare placed in Hong Kong could not open TCP to the
+  Mumbai Redis. A hub that cannot reach Redis serves fans from the MatchRoom (30 s cooldown, `X-Hub-Fallback` header says why). Redis Cloud free (no command limit; ~35k publishes/day). Local testing: `docker run -p 6379:6379 redis:7-alpine`
   and `npx wrangler dev --var REDIS_URL:redis://127.0.0.1:6379`.
 - AI (`worker/src/ai.ts`): Gemini (`GEMINI_API_KEY`, model `GEMINI_MODEL` or `gemini-3.5-flash-lite` (free tier ~500/day)), JSON replies.
   The model only sees `matchContext()` (balls bowled so far) and is told never to use outside knowledge (it may know the real
@@ -102,6 +103,11 @@ The competition's API contract and requirements (M1–M7, G1–G2) are the spec:
   `people.csv`) by `npx tsx scripts/player-photos.ts` into `players.photo_url/credit/page` (rerun after the Cricsheet import).
   Every photo shows its author and licence linked to the Commons page; players without one get a monogram.
 - Calendar: floodlit month banner, chips with a league bar and team-colour underlines (winner bold), gold for knockouts, trophy for finals.
+
+## Deployment
+- Live: https://krikbuzz-live.shivam-krikbuzz.workers.dev (`npm run deploy`; secrets uploaded with `wrangler secret`, not `.env`).
+- On a home connection, 50 simultaneous new connections get delayed 1-9 s by the network (also for plain HTTP), so the
+  reconnect burst test can show stalls at 50 clients; 15 clients pass every time.
 
 ## Local development
 - Wrangler needs Node ≥ 22.19 (Node 24 is installed via nvm).

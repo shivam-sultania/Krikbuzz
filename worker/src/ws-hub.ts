@@ -7,6 +7,7 @@ export const HUB_COUNT = 2;
 const CHECK_MS = 30_000; // how often a hub with clients checks its Redis subscription
 const CHANNEL_PREFIX = matchChannel("");
 const MAX_RETRY_MS = 60_000;
+const FAIL_COOLDOWN_MS = 30_000; // after a failed connect, new fans go straight to the match room for this long
 
 /** seq of a ball message, read without parsing the whole JSON (quotes inside strings are escaped, so this is exact). */
 const ballSeq = (text: string) => (text.startsWith('{"type":"ball"') ? Number(/"seq":(\d+)/.exec(text)?.[1] ?? NaN) : null);
@@ -18,6 +19,7 @@ export class WsHub extends DurableObject<Env> {
   // Subscriptions in progress: fans connecting at the same moment wait for the same SUBSCRIBE.
   private subscribing = new Map<string, Promise<void>>();
   private retryMs = 2000;
+  private failedUntil = 0;
   // Sockets still receiving their catch-up: live messages wait here so nothing is lost or reordered.
   private pending = new Map<WebSocket, string[]>();
   // Highest seq each socket has been sent; older or repeated balls from Redis are dropped.
@@ -46,11 +48,15 @@ export class WsHub extends DurableObject<Env> {
 
     try {
       if (!this.env.REDIS_URL) throw new Error("Redis is not configured");
+      if (Date.now() < this.failedUntil) throw new Error("Redis unreachable (cooling down)");
       await this.ensureSubscribed([matchId]);
     } catch (err) {
       // Redis is down: serve this fan straight from the match room (single hub) rather than failing.
-      console.warn("hub subscribe failed, falling back to the match room", err instanceof Error ? err.message : err);
-      return room.fetch(request);
+      const reason = err instanceof Error ? err.message : String(err);
+      if (Date.now() >= this.failedUntil) this.failedUntil = Date.now() + FAIL_COOLDOWN_MS;
+      console.warn("hub subscribe failed, falling back to the match room", reason);
+      const res = await room.fetch(request);
+      return new Response(res.body, { status: res.status, webSocket: res.webSocket, headers: { "X-Hub-Fallback": reason.slice(0, 200) } });
     }
 
     // Accept first and hold live messages for this socket, then send the catch-up, then release what was held.

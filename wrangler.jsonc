@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "krikbuzz-live",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // The static Next.js export; the Worker runs first only for the API and WebSocket.
+  "assets": {
+    "directory": "./out",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "MATCH_ROOM", "class_name": "MatchRoom" },
+      // G1: WebSocket hub instances fed by Redis pub/sub (used when REDIS_URL is set).
+      { "name": "WS_HUB", "class_name": "WsHub" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["MatchRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["WsHub"] }
+  ],
+  // Safety net that keeps the demo simulator running.
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": {
+    "ADMIN_EMAILS": "",
+    "CORS_ORIGINS": "http://localhost:3000"
+  },
+  "observability": { "enabled": true }
+}

@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
 
+// Static export: the Cloudflare Worker serves these files and handles /api and /ws itself.
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  output: "export",
+  images: { unoptimized: true },
   turbopack: {
     rules: {
       "*.css": {

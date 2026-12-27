@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+!.env.example
+!.env.development
+
+# Cricsheet raw data (downloaded, not committed)
+/data/
+
+# Wrangler local state
+.wrangler/
